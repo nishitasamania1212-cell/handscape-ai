@@ -1,0 +1,1283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>✋ HANDSCAPE — Neural Hand Tracking</title>
+
+<!-- MediaPipe Hands -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+<!-- Google Fonts -->
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Rajdhani:wght@300;400;600&display=swap" rel="stylesheet"/>
+
+<style>
+/* ============================================================
+   ROOT VARIABLES & THEMES
+   ============================================================ */
+:root {
+  --neon-cyan:   #00f5ff;
+  --neon-purple: #bf00ff;
+  --neon-pink:   #ff007f;
+  --neon-green:  #39ff14;
+  --neon-gold:   #ffd700;
+
+  /* Mode-specific accent */
+  --accent-a: #00f5ff;
+  --accent-b: #bf00ff;
+  --glow-radius: 20px;
+
+  --glass-bg:     rgba(5, 5, 20, 0.55);
+  --glass-border: rgba(0, 245, 255, 0.25);
+  --glass-blur:   blur(18px);
+
+  --font-display: 'Orbitron', monospace;
+  --font-body:    'Rajdhani', sans-serif;
+}
+
+/* ============================================================
+   RESET & BASE
+   ============================================================ */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  width: 100%; height: 100%;
+  background: #000;
+  overflow: hidden;
+  font-family: var(--font-body);
+  color: #fff;
+}
+
+/* ============================================================
+   CANVAS LAYER
+   ============================================================ */
+#videoInput  { display: none; }
+#mainCanvas  {
+  position: fixed; inset: 0;
+  width: 100%; height: 100%;
+  transform: scaleX(-1); /* Mirror for natural feel */
+}
+
+/* ============================================================
+   BACKGROUND GRID
+   ============================================================ */
+#bgGrid {
+  position: fixed; inset: 0;
+  background-image:
+    linear-gradient(rgba(0,245,255,0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0,245,255,0.04) 1px, transparent 1px);
+  background-size: 40px 40px;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ============================================================
+   GLASSMORPHISM UI PANEL (right side)
+   ============================================================ */
+#uiPanel {
+  position: fixed;
+  top: 50%;
+  right: 20px;
+  transform: translateY(-50%);
+  z-index: 100;
+
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  padding: 20px 16px;
+  width: 180px;
+
+  box-shadow:
+    0 0 30px rgba(0,245,255,0.12),
+    inset 0 1px 0 rgba(255,255,255,0.08);
+
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+
+  transition: opacity 0.4s;
+}
+
+/* Panel title */
+.panel-title {
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 3px;
+  color: var(--neon-cyan);
+  text-align: center;
+  text-transform: uppercase;
+  opacity: 0.8;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(0,245,255,0.15);
+}
+
+/* ---- Mode buttons ---- */
+.mode-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mode-label {
+  font-family: var(--font-display);
+  font-size: 9px;
+  letter-spacing: 2px;
+  color: rgba(255,255,255,0.4);
+  text-transform: uppercase;
+  margin-bottom: 2px;
+}
+
+.mode-btn {
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 10px;
+  color: rgba(255,255,255,0.6);
+  font-family: var(--font-display);
+  font-size: 10px;
+  letter-spacing: 2px;
+  padding: 8px 6px;
+  cursor: pointer;
+  transition: all 0.25s;
+  text-transform: uppercase;
+  width: 100%;
+}
+.mode-btn:hover {
+  border-color: var(--neon-cyan);
+  color: var(--neon-cyan);
+  box-shadow: 0 0 12px rgba(0,245,255,0.3);
+}
+.mode-btn.active {
+  background: rgba(0,245,255,0.12);
+  border-color: var(--neon-cyan);
+  color: var(--neon-cyan);
+  box-shadow: 0 0 20px rgba(0,245,255,0.4);
+}
+.mode-btn.active.game  { border-color: var(--neon-pink);   color: var(--neon-pink);   box-shadow: 0 0 20px rgba(255,0,127,0.4); }
+.mode-btn.active.relax { border-color: var(--neon-purple); color: var(--neon-purple); box-shadow: 0 0 20px rgba(191,0,255,0.4); }
+
+/* ---- Divider ---- */
+.divider { height: 1px; background: rgba(255,255,255,0.08); }
+
+/* ---- HUD stats ---- */
+.hud-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.hud-key {
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: rgba(255,255,255,0.35);
+  text-transform: uppercase;
+}
+.hud-val {
+  font-family: var(--font-display);
+  font-size: 13px;
+  color: var(--neon-cyan);
+  transition: color 0.3s;
+}
+.hud-val.flash { animation: flash 0.3s; }
+
+@keyframes flash {
+  0%,100% { opacity: 1; }
+  50%      { opacity: 0.2; }
+}
+
+/* ---- Sound toggle ---- */
+.sound-btn {
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 10px;
+  color: rgba(255,255,255,0.5);
+  font-family: var(--font-display);
+  font-size: 9px;
+  letter-spacing: 2px;
+  padding: 7px 6px;
+  cursor: pointer;
+  transition: all 0.25s;
+  text-align: center;
+  width: 100%;
+  text-transform: uppercase;
+}
+.sound-btn.on {
+  border-color: var(--neon-green);
+  color: var(--neon-green);
+  box-shadow: 0 0 14px rgba(57,255,20,0.35);
+}
+
+/* ---- Gesture indicator ---- */
+.gesture-pill {
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: 10px;
+  letter-spacing: 2px;
+  padding: 6px;
+  border-radius: 8px;
+  background: rgba(0,0,0,0.3);
+  border: 1px solid rgba(255,255,255,0.08);
+  color: rgba(255,255,255,0.5);
+  text-transform: uppercase;
+  min-height: 32px;
+  display: flex; align-items: center; justify-content: center;
+  transition: all 0.3s;
+}
+.gesture-pill.detected {
+  background: rgba(0,245,255,0.1);
+  border-color: var(--neon-cyan);
+  color: var(--neon-cyan);
+}
+
+/* ============================================================
+   GAME OVERLAY — timer + score banner
+   ============================================================ */
+#gameHUD {
+  position: fixed;
+  top: 24px; left: 50%; transform: translateX(-50%);
+  z-index: 100;
+  display: flex; gap: 20px;
+  opacity: 0; pointer-events: none;
+  transition: opacity 0.4s;
+}
+#gameHUD.visible { opacity: 1; }
+
+.game-stat {
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  padding: 10px 20px;
+  text-align: center;
+  box-shadow: 0 0 20px rgba(0,245,255,0.15);
+}
+.game-stat-label {
+  font-size: 9px; letter-spacing: 3px;
+  color: rgba(255,255,255,0.4); text-transform: uppercase;
+}
+.game-stat-val {
+  font-family: var(--font-display);
+  font-size: 28px; font-weight: 900;
+  color: var(--neon-cyan);
+  line-height: 1;
+}
+.game-stat-val.urgent { color: var(--neon-pink); animation: pulse 0.5s infinite alternate; }
+
+@keyframes pulse { from { opacity: 1; } to { opacity: 0.5; } }
+
+/* Target indicator */
+#targetHint {
+  position: fixed;
+  bottom: 30px; left: 50%; transform: translateX(-50%);
+  font-family: var(--font-display);
+  font-size: 13px; letter-spacing: 3px;
+  color: var(--neon-gold);
+  background: var(--glass-bg);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid rgba(255,215,0,0.3);
+  border-radius: 12px;
+  padding: 10px 24px;
+  z-index: 100;
+  opacity: 0;
+  transition: opacity 0.4s;
+  text-transform: uppercase;
+}
+#targetHint.visible { opacity: 1; }
+
+/* ============================================================
+   END SCREEN
+   ============================================================ */
+#endScreen {
+  position: fixed; inset: 0;
+  z-index: 200;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0,0,0,0.75);
+  backdrop-filter: blur(8px);
+  opacity: 0; pointer-events: none;
+  transition: opacity 0.5s;
+}
+#endScreen.visible { opacity: 1; pointer-events: all; }
+
+.end-card {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: 24px;
+  padding: 40px 50px;
+  text-align: center;
+  box-shadow: 0 0 60px rgba(0,245,255,0.25);
+  max-width: 360px;
+}
+.end-title {
+  font-family: var(--font-display);
+  font-size: 13px; letter-spacing: 5px;
+  color: var(--neon-pink); margin-bottom: 8px;
+  text-transform: uppercase;
+}
+.end-score {
+  font-family: var(--font-display);
+  font-size: 72px; font-weight: 900;
+  color: var(--neon-cyan);
+  line-height: 1;
+  text-shadow: 0 0 40px rgba(0,245,255,0.8);
+  margin-bottom: 6px;
+}
+.end-label {
+  font-size: 12px; letter-spacing: 3px;
+  color: rgba(255,255,255,0.4);
+  text-transform: uppercase; margin-bottom: 28px;
+}
+.end-btn {
+  background: rgba(0,245,255,0.12);
+  border: 1px solid var(--neon-cyan);
+  border-radius: 12px;
+  color: var(--neon-cyan);
+  font-family: var(--font-display);
+  font-size: 11px; letter-spacing: 3px;
+  padding: 12px 32px;
+  cursor: pointer;
+  text-transform: uppercase;
+  transition: all 0.25s;
+}
+.end-btn:hover {
+  background: rgba(0,245,255,0.25);
+  box-shadow: 0 0 24px rgba(0,245,255,0.5);
+}
+
+/* ============================================================
+   TOP-LEFT TITLE
+   ============================================================ */
+#topTitle {
+  position: fixed; top: 20px; left: 24px;
+  z-index: 100;
+}
+#topTitle h1 {
+  font-family: var(--font-display);
+  font-size: 18px; font-weight: 900;
+  letter-spacing: 4px;
+  background: linear-gradient(90deg, var(--neon-cyan), var(--neon-purple));
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+#topTitle p {
+  font-size: 10px; letter-spacing: 3px;
+  color: rgba(255,255,255,0.3); text-transform: uppercase;
+}
+
+/* ============================================================
+   VOLUME BAR
+   ============================================================ */
+#volBar {
+  position: fixed; bottom: 20px; right: 20px;
+  z-index: 100;
+  display: flex; align-items: flex-end; gap: 3px;
+  height: 40px;
+  opacity: 0; transition: opacity 0.4s;
+}
+#volBar.visible { opacity: 1; }
+.vol-seg {
+  width: 6px; border-radius: 3px;
+  background: rgba(255,255,255,0.1);
+  transition: background 0.1s, height 0.1s;
+}
+
+/* ============================================================
+   SCANLINE OVERLAY
+   ============================================================ */
+#scanline {
+  position: fixed; inset: 0; z-index: 1; pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(0,0,0,0.04) 0px, rgba(0,0,0,0.04) 1px,
+    transparent 1px, transparent 2px
+  );
+}
+</style>
+</head>
+
+<body>
+<!-- Background -->
+<div id="bgGrid"></div>
+<div id="scanline"></div>
+
+<!-- Video input (hidden) -->
+<video id="videoInput" playsinline></video>
+
+<!-- Main canvas -->
+<canvas id="mainCanvas"></canvas>
+
+<!-- Top-left branding -->
+<div id="topTitle">
+  <h1>HANDSCAPE</h1>
+  <p>Neural Hand Tracking v2.0</p>
+</div>
+
+<!-- Right-side UI Panel -->
+<div id="uiPanel">
+  <div class="panel-title">Control Hub</div>
+
+  <!-- Mode buttons -->
+  <div class="mode-group">
+    <div class="mode-label">Mode</div>
+    <button class="mode-btn art active" onclick="setMode('art')">🎨 Art</button>
+    <button class="mode-btn game"       onclick="setMode('game')">🎮 Game</button>
+    <button class="mode-btn relax"      onclick="setMode('relax')">🌊 Relax</button>
+  </div>
+
+  <div class="divider"></div>
+
+  <!-- HUD stats -->
+  <div class="hud-row">
+    <span class="hud-key">Hands</span>
+    <span class="hud-val" id="hudHands">0</span>
+  </div>
+  <div class="hud-row">
+    <span class="hud-key">Mode</span>
+    <span class="hud-val" id="hudMode">ART</span>
+  </div>
+  <div class="hud-row" id="hudScoreRow" style="display:none">
+    <span class="hud-key">Score</span>
+    <span class="hud-val" id="hudScore">0</span>
+  </div>
+  <div class="hud-row" id="hudFpsRow">
+    <span class="hud-key">FPS</span>
+    <span class="hud-val" id="hudFps">60</span>
+  </div>
+
+  <div class="divider"></div>
+
+  <!-- Gesture display -->
+  <div class="gesture-pill" id="gesturePill">No Gesture</div>
+
+  <!-- Sound toggle -->
+  <button class="sound-btn" id="soundBtn" onclick="toggleSound()">🎙 Sound Off</button>
+</div>
+
+<!-- Game HUD (top center) -->
+<div id="gameHUD">
+  <div class="game-stat">
+    <div class="game-stat-label">Score</div>
+    <div class="game-stat-val" id="gameScore">0</div>
+  </div>
+  <div class="game-stat">
+    <div class="game-stat-label">Time</div>
+    <div class="game-stat-val" id="gameTimer">30</div>
+  </div>
+</div>
+
+<!-- Target hint -->
+<div id="targetHint" id="targetHint">Connect your index fingertips!</div>
+
+<!-- End screen -->
+<div id="endScreen">
+  <div class="end-card">
+    <div class="end-title">Round Complete</div>
+    <div class="end-score" id="finalScore">0</div>
+    <div class="end-label">Points Scored</div>
+    <button class="end-btn" onclick="restartGame()">Play Again</button>
+  </div>
+</div>
+
+<!-- Volume bar -->
+<div id="volBar">
+  <div class="vol-seg" style="height:8px"  id="vs0"></div>
+  <div class="vol-seg" style="height:12px" id="vs1"></div>
+  <div class="vol-seg" style="height:16px" id="vs2"></div>
+  <div class="vol-seg" style="height:20px" id="vs3"></div>
+  <div class="vol-seg" style="height:24px" id="vs4"></div>
+  <div class="vol-seg" style="height:28px" id="vs5"></div>
+  <div class="vol-seg" style="height:32px" id="vs6"></div>
+  <div class="vol-seg" style="height:36px" id="vs7"></div>
+</div>
+
+
+<script>
+/* ============================================================
+   HANDSCAPE — Complete Hand Tracking System
+   ============================================================
+   Architecture:
+     1. MediaPipe Hands setup
+     2. Gesture detection (debounced)
+     3. Visual renderer (Art / Game / Relax modes)
+     4. Particle system
+     5. String physics (spring/elastic)
+     6. Game logic
+     7. Sound reactivity (Web Audio API)
+     8. UI update loop
+   ============================================================ */
+
+// ── Canvas setup ──────────────────────────────────────────────
+const canvas = document.getElementById('mainCanvas');
+const ctx    = canvas.getContext('2d');
+const video  = document.getElementById('videoInput');
+
+function resizeCanvas() {
+  canvas.width  = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+
+
+// ── Global state ──────────────────────────────────────────────
+const STATE = {
+  mode:         'art',    // 'art' | 'game' | 'relax'
+  paused:       false,
+  handsVisible: 0,
+
+  // Current landmarks (raw from MediaPipe)
+  landmarks: [],
+
+  // Smoothed landmark positions (for elastic lag)
+  smoothed: [],
+
+  // Gesture tracking
+  gesture:            'none',
+  gesturePending:     'none',
+  gestureTimestamp:   0,
+  GESTURE_DEBOUNCE:   300, // ms
+
+  // Sound
+  soundEnabled:    false,
+  audioContext:    null,
+  analyser:        null,
+  volumeLevel:     0,   // 0-1
+  volumeSmoothed:  0,
+
+  // Game
+  gameActive:    false,
+  gameScore:     0,
+  gameTimer:     30,
+  gameInterval:  null,
+  lastScoreTime: 0,
+  SCORE_COOLDOWN: 600, // ms between score increments
+  currentTarget: 'index', // which fingertip pair to connect
+
+  // Performance
+  fps:           0,
+  lastFrameTime: 0,
+  frameCount:    0,
+  fpsTimer:      0,
+};
+
+// Color themes per mode
+const THEMES = {
+  art: {
+    primary:   '#00f5ff',
+    secondary: '#bf00ff',
+    tertiary:  '#ff007f',
+    bg:        'rgba(0,0,5,0.35)',
+    speed:     1.0,
+  },
+  game: {
+    primary:   '#ff007f',
+    secondary: '#ffd700',
+    tertiary:  '#ff4500',
+    bg:        'rgba(5,0,5,0.35)',
+    speed:     1.0,
+  },
+  relax: {
+    primary:   '#7b68ee',
+    secondary: '#48d1cc',
+    tertiary:  '#9370db',
+    bg:        'rgba(0,3,10,0.45)',
+    speed:     0.35, // slow-mo
+  },
+};
+
+// Peace-sign color cycle
+const PEACE_THEMES = ['art', 'game', 'relax'];
+let peaceCycleIdx = 0;
+
+// MediaPipe finger tip indices
+const FINGERTIPS = [4, 8, 12, 16, 20]; // thumb, index, middle, ring, pinky
+const FINGER_NAMES = ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'];
+// Base (knuckle) joints for each finger — for bend detection
+const FINGER_BASES = [2, 5, 9, 13, 17];
+const FINGER_MIDS  = [3, 7, 11, 15, 19];
+
+// Game targets cycle
+const GAME_TARGETS = [
+  { name: 'index',  tips: [8, 8],  label: '☝ Connect INDEX fingertips!' },
+  { name: 'pinky',  tips: [20,20], label: '🤙 Connect PINKY fingertips!' },
+  { name: 'middle', tips: [12,12], label: '🖕 Connect MIDDLE fingertips!' },
+  { name: 'thumb',  tips: [4, 4],  label: '👍 Connect THUMBS!' },
+];
+let targetIdx = 0;
+
+
+/* ============================================================
+   PARTICLE SYSTEM
+   ============================================================ */
+const MAX_PARTICLES = 80;
+const particles = [];
+
+class Particle {
+  constructor(x, y, color) {
+    this.x    = x;    this.y  = y;
+    this.vx   = (Math.random() - 0.5) * 3;
+    this.vy   = (Math.random() - 0.5) * 3 - 1;
+    this.life = 1.0;
+    this.decay = 0.02 + Math.random() * 0.02;
+    this.size  = 2 + Math.random() * 4;
+    this.color = color;
+  }
+  update(speed = 1.0) {
+    this.x    += this.vx * speed;
+    this.y    += this.vy * speed;
+    this.vy   += 0.05 * speed; // gravity
+    this.life -= this.decay * speed;
+  }
+  draw(ctx) {
+    ctx.save();
+    ctx.globalAlpha = this.life * 0.8;
+    ctx.fillStyle   = this.color;
+    ctx.shadowColor = this.color;
+    ctx.shadowBlur  = 8;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.size * this.life, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function spawnParticle(x, y, color) {
+  if (particles.length >= MAX_PARTICLES) return;
+  particles.push(new Particle(x, y, color));
+}
+
+function updateParticles(speed) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    particles[i].update(speed);
+    if (particles[i].life <= 0) particles.splice(i, 1);
+  }
+}
+
+function drawParticles() {
+  for (const p of particles) p.draw(ctx);
+}
+
+
+/* ============================================================
+   ELASTIC STRING PHYSICS
+   ============================================================
+   Each string is rendered as a quadratic bezier with a
+   control point that has momentum — giving elastic/lag feel.
+   ============================================================ */
+const stringPhysics = new Map(); // key -> {cpx, cpy, vcpx, vcpy}
+
+function getStringKey(i, j) { return `${i}_${j}`; }
+
+function drawElasticString(x1, y1, x2, y2, key, color, lineWidth, glowScale) {
+  // Midpoint
+  const mx = (x1 + x2) / 2;
+  const my = (y1 + y2) / 2;
+
+  // Retrieve or init physics state
+  if (!stringPhysics.has(key)) {
+    stringPhysics.set(key, { cpx: mx, cpy: my, vcpx: 0, vcpy: 0 });
+  }
+  const s = stringPhysics.get(key);
+
+  // Spring toward midpoint (with slight perpendicular offset for art)
+  const stiffness = STATE.mode === 'relax' ? 0.04 : 0.12;
+  const damping   = STATE.mode === 'relax' ? 0.82 : 0.72;
+
+  s.vcpx += (mx - s.cpx) * stiffness;
+  s.vcpy += (my - s.cpy) * stiffness;
+  s.vcpx *= damping;
+  s.vcpy *= damping;
+  s.cpx  += s.vcpx;
+  s.cpy  += s.vcpy;
+
+  const glow = (4 + STATE.volumeSmoothed * 20) * glowScale;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.quadraticCurveTo(s.cpx, s.cpy, x2, y2);
+  ctx.strokeStyle   = color;
+  ctx.lineWidth     = lineWidth + STATE.volumeSmoothed * 3;
+  ctx.shadowColor   = color;
+  ctx.shadowBlur    = glow;
+  ctx.lineCap       = 'round';
+  ctx.stroke();
+  ctx.restore();
+}
+
+
+/* ============================================================
+   GESTURE DETECTION
+   ============================================================
+   Returns "fist" | "palm" | "peace" | "none"
+
+   Algorithm:
+     - For each finger, compare tip.y to base.y (in normalized coords).
+       If tip is ABOVE base (smaller y) → finger is extended.
+     - Fist:  0 or 1 fingers extended
+     - Palm:  4+ fingers extended
+     - Peace: exactly index + middle extended, others folded
+   ============================================================ */
+function detectGesture(landmarks) {
+  if (!landmarks || landmarks.length < 21) return 'none';
+
+  const wrist = landmarks[0];
+
+  // Determine if each finger is extended
+  // We compare tip y vs pip joint y. Tip above pip = extended.
+  // For thumb: compare x distance to wrist
+  const extended = [];
+
+  // Thumb — use x displacement (mirrored, so x going away from palm)
+  const thumbTip  = landmarks[4];
+  const thumbBase = landmarks[2];
+  // Extended if tip is far from the palm center (landmark 9)
+  const palmCenter = landmarks[9];
+  const thumbDist  = Math.abs(thumbTip.x - palmCenter.x);
+  extended.push(thumbDist > 0.08); // ~normalized threshold
+
+  // Fingers 2-5 (index → pinky)
+  const pipJoints = [6, 10, 14, 18]; // PIP joints
+  for (let i = 0; i < 4; i++) {
+    const tip = landmarks[FINGERTIPS[i + 1]];
+    const pip = landmarks[pipJoints[i]];
+    // Extended if tip is above (lower y in screen space) pip joint
+    extended.push(tip.y < pip.y - 0.02);
+  }
+
+  // extended = [thumb, index, middle, ring, pinky]
+  const extCount = extended.filter(Boolean).length;
+
+  if (extCount <= 1) return 'fist';
+  if (extCount >= 4) return 'palm';
+  // Peace: index + middle extended, ring + pinky folded
+  if (extended[1] && extended[2] && !extended[3] && !extended[4]) return 'peace';
+
+  return 'none';
+}
+
+/* Debounced gesture: gesture must persist for GESTURE_DEBOUNCE ms */
+function updateGesture(rawLandmarks) {
+  if (!rawLandmarks.length) {
+    STATE.gesturePending   = 'none';
+    STATE.gestureTimestamp = 0;
+    STATE.gesture          = 'none';
+    return;
+  }
+
+  // Use first hand
+  const raw = detectGesture(rawLandmarks[0]);
+
+  if (raw !== STATE.gesturePending) {
+    STATE.gesturePending   = raw;
+    STATE.gestureTimestamp = performance.now();
+  } else if (performance.now() - STATE.gestureTimestamp > STATE.GESTURE_DEBOUNCE) {
+    // Confirmed gesture
+    if (raw !== STATE.gesture) {
+      STATE.gesture = raw;
+      onGestureConfirmed(raw);
+    }
+  }
+}
+
+/* Gesture → action mapping */
+function onGestureConfirmed(gesture) {
+  switch (gesture) {
+    case 'fist':
+      STATE.paused = !STATE.paused;
+      break;
+    case 'palm':
+      // Reset particles and string physics
+      particles.length = 0;
+      stringPhysics.clear();
+      break;
+    case 'peace':
+      // Cycle color theme
+      peaceCycleIdx = (peaceCycleIdx + 1) % PEACE_THEMES.length;
+      setMode(PEACE_THEMES[peaceCycleIdx], true); // skipUI=true
+      break;
+  }
+  updateGestureUI(gesture);
+}
+
+function updateGestureUI(gesture) {
+  const pill  = document.getElementById('gesturePill');
+  const emojis = { fist: '✊ Fist', palm: '🖐 Palm', peace: '✌ Peace', none: 'No Gesture' };
+  pill.textContent = emojis[gesture] || 'No Gesture';
+  pill.classList.toggle('detected', gesture !== 'none');
+}
+
+
+/* ============================================================
+   SMOOTH LANDMARKS (exponential moving average)
+   ============================================================ */
+const SMOOTH_FACTOR = 0.55; // 0=no smoothing, 1=instant
+
+function smoothLandmarks(rawAll) {
+  // Ensure STATE.smoothed has same structure as rawAll
+  while (STATE.smoothed.length < rawAll.length) STATE.smoothed.push([]);
+  while (STATE.smoothed.length > rawAll.length) STATE.smoothed.pop();
+
+  rawAll.forEach((hand, h) => {
+    if (!STATE.smoothed[h] || STATE.smoothed[h].length !== hand.length) {
+      STATE.smoothed[h] = hand.map(lm => ({ ...lm }));
+      return;
+    }
+    hand.forEach((lm, i) => {
+      const s = STATE.smoothed[h][i];
+      s.x += (lm.x - s.x) * SMOOTH_FACTOR;
+      s.y += (lm.y - s.y) * SMOOTH_FACTOR;
+    });
+  });
+}
+
+/* Convert normalized landmark to canvas coordinates */
+function lmToCanvas(lm) {
+  // Note: canvas is mirrored via CSS, but we still need to flip x in our drawing
+  // to match the CSS mirror transform
+  return {
+    x: (1 - lm.x) * canvas.width,
+    y: lm.y * canvas.height,
+  };
+}
+
+
+/* ============================================================
+   RENDERING
+   ============================================================ */
+
+function drawHand(landmarks, handIndex, theme) {
+  const speed  = theme.speed;
+  const color1 = theme.primary;
+  const color2 = theme.secondary;
+  const color3 = theme.tertiary;
+
+  // ── Fingertip glow dots ─────────────────────────────────
+  FINGERTIPS.forEach((tipIdx, fi) => {
+    const lm  = landmarks[tipIdx];
+    const pos = lmToCanvas(lm);
+    const t   = performance.now() * 0.002 * speed;
+    const pulse = 1 + 0.3 * Math.sin(t + fi * 1.2);
+
+    const grad = ctx.createRadialGradient(pos.x, pos.y, 0, pos.x, pos.y, 18 * pulse);
+    grad.addColorStop(0, color1);
+    grad.addColorStop(0.5, color2 + 'aa');
+    grad.addColorStop(1, 'transparent');
+
+    ctx.save();
+    ctx.shadowColor = color1;
+    ctx.shadowBlur  = 24 * pulse + STATE.volumeSmoothed * 30;
+    ctx.fillStyle   = grad;
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, 10 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Inner dot
+    ctx.save();
+    ctx.fillStyle   = '#fff';
+    ctx.shadowColor = color1;
+    ctx.shadowBlur  = 12;
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Spawn particles on tips
+    if (Math.random() < 0.15 * speed) {
+      spawnParticle(pos.x, pos.y, [color1, color2, color3][fi % 3]);
+    }
+  });
+
+  // ── Skeleton connections ─────────────────────────────────
+  const connections = [
+    [0,1],[1,2],[2,3],[3,4],           // Thumb
+    [0,5],[5,6],[6,7],[7,8],           // Index
+    [5,9],[9,10],[10,11],[11,12],      // Middle
+    [9,13],[13,14],[14,15],[15,16],    // Ring
+    [13,17],[17,18],[18,19],[19,20],   // Pinky
+    [0,17],                            // Palm edge
+  ];
+
+  connections.forEach(([a, b], ci) => {
+    const pA = lmToCanvas(landmarks[a]);
+    const pB = lmToCanvas(landmarks[b]);
+    const key = `skel_${handIndex}_${ci}`;
+
+    const hue = (ci / connections.length) * 360;
+    const skColor = `hsl(${hue}, 100%, 70%)`;
+
+    drawElasticString(pA.x, pA.y, pB.x, pB.y, key, skColor, 1.5, 0.6);
+  });
+
+  // ── Cat's cradle strings (fingertip to fingertip) ────────
+  for (let i = 0; i < FINGERTIPS.length; i++) {
+    for (let j = i + 1; j < FINGERTIPS.length; j++) {
+      const pA  = lmToCanvas(landmarks[FINGERTIPS[i]]);
+      const pB  = lmToCanvas(landmarks[FINGERTIPS[j]]);
+      const key = `cradle_${handIndex}_${i}_${j}`;
+      const t   = performance.now() * 0.001 * speed;
+      const hue = ((i * 72 + j * 40 + t * 30) % 360);
+      const col = `hsla(${hue}, 100%, 65%, 0.7)`;
+
+      drawElasticString(pA.x, pA.y, pB.x, pB.y, key, col, 1.2, 1.0);
+    }
+  }
+}
+
+function drawInterHandStrings(h0, h1, theme) {
+  const speed = theme.speed;
+
+  // Connect matching fingertips between hands
+  FINGERTIPS.forEach((fi, idx) => {
+    const p0  = lmToCanvas(h0[fi]);
+    const p1  = lmToCanvas(h1[fi]);
+    const key = `inter_${idx}`;
+    const t   = performance.now() * 0.001 * speed;
+    const hue = (idx * 72 + t * 20) % 360;
+    const col = `hsla(${hue}, 100%, 70%, 0.85)`;
+
+    drawElasticString(p0.x, p0.y, p1.x, p1.y, key, col, 2, 1.5);
+  });
+}
+
+
+/* ============================================================
+   GAME LOGIC
+   ============================================================ */
+function startGame() {
+  STATE.gameActive  = true;
+  STATE.gameScore   = 0;
+  STATE.gameTimer   = 30;
+  targetIdx = 0;
+  updateGameTarget();
+
+  document.getElementById('gameHUD').classList.add('visible');
+  document.getElementById('targetHint').classList.add('visible');
+  document.getElementById('endScreen').classList.remove('visible');
+
+  clearInterval(STATE.gameInterval);
+  STATE.gameInterval = setInterval(() => {
+    STATE.gameTimer--;
+    const timerEl = document.getElementById('gameTimer');
+    timerEl.textContent = STATE.gameTimer;
+    timerEl.classList.toggle('urgent', STATE.gameTimer <= 10);
+    if (STATE.gameTimer <= 0) endGame();
+  }, 1000);
+}
+
+function updateGameTarget() {
+  const target = GAME_TARGETS[targetIdx % GAME_TARGETS.length];
+  STATE.currentTarget = target;
+  document.getElementById('targetHint').textContent = target.label;
+}
+
+function updateScore(landmarks) {
+  if (!STATE.gameActive || STATE.paused) return;
+  if (landmarks.length < 2) return;
+  const now = performance.now();
+  if (now - STATE.lastScoreTime < STATE.SCORE_COOLDOWN) return;
+
+  const target = STATE.currentTarget;
+  const tipIdx = target.tips[0]; // same for both hands
+
+  const p0 = lmToCanvas(landmarks[0][tipIdx]);
+  const p1 = lmToCanvas(landmarks[1][tipIdx]);
+
+  const dist = Math.hypot(p0.x - p1.x, p0.y - p1.y);
+  const threshold = canvas.width * 0.055; // ~5.5% of screen width
+
+  if (dist < threshold) {
+    STATE.gameScore++;
+    STATE.lastScoreTime = now;
+    // Advance to next target
+    targetIdx++;
+    updateGameTarget();
+
+    // Visual feedback: burst particles at midpoint
+    const mx = (p0.x + p1.x) / 2;
+    const my = (p0.y + p1.y) / 2;
+    for (let k = 0; k < 20; k++) {
+      spawnParticle(mx, my, THEMES.game.primary);
+      spawnParticle(mx, my, THEMES.game.secondary);
+    }
+
+    // Update HUD
+    document.getElementById('gameScore').textContent  = STATE.gameScore;
+    document.getElementById('hudScore').textContent   = STATE.gameScore;
+
+    // Flash effect
+    document.getElementById('gameScore').classList.add('flash');
+    setTimeout(() => document.getElementById('gameScore').classList.remove('flash'), 300);
+  }
+}
+
+function endGame() {
+  STATE.gameActive = false;
+  clearInterval(STATE.gameInterval);
+
+  document.getElementById('gameHUD').classList.remove('visible');
+  document.getElementById('targetHint').classList.remove('visible');
+  document.getElementById('finalScore').textContent = STATE.gameScore;
+  document.getElementById('endScreen').classList.add('visible');
+}
+
+function restartGame() {
+  document.getElementById('endScreen').classList.remove('visible');
+  if (STATE.mode === 'game') startGame();
+}
+
+/* Draw score-proximity indicator in game mode */
+function drawGameFeedback(landmarks) {
+  if (!STATE.gameActive || landmarks.length < 2) return;
+
+  const target  = STATE.currentTarget;
+  const tipIdx  = target.tips[0];
+  const p0      = lmToCanvas(landmarks[0][tipIdx]);
+  const p1      = lmToCanvas(landmarks[1][tipIdx]);
+  const dist    = Math.hypot(p0.x - p1.x, p0.y - p1.y);
+  const thresh  = canvas.width * 0.055;
+  const ratio   = Math.max(0, 1 - dist / (thresh * 3));
+
+  const mx = (p0.x + p1.x) / 2;
+  const my = (p0.y + p1.y) / 2;
+
+  // Draw proximity ring
+  ctx.save();
+  ctx.strokeStyle = `rgba(255, 215, 0, ${ratio * 0.9})`;
+  ctx.lineWidth   = 2 + ratio * 4;
+  ctx.shadowColor = '#ffd700';
+  ctx.shadowBlur  = ratio * 40;
+  ctx.beginPath();
+  ctx.arc(mx, my, thresh * (1 - ratio * 0.5), 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+
+/* ============================================================
+   MODE MANAGEMENT
+   ============================================================ */
+function setMode(mode, skipUI = false) {
+  STATE.mode = mode;
+
+  // Update buttons
+  document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+  document.querySelector(`.mode-btn.${mode}`)?.classList.add('active');
+
+  document.getElementById('hudMode').textContent = mode.toUpperCase();
+
+  const isGame = mode === 'game';
+  document.getElementById('hudScoreRow').style.display = isGame ? 'flex' : 'none';
+
+  if (isGame) {
+    startGame();
+  } else {
+    // End any active game
+    if (STATE.gameActive) {
+      STATE.gameActive = false;
+      clearInterval(STATE.gameInterval);
+      document.getElementById('gameHUD').classList.remove('visible');
+      document.getElementById('targetHint').classList.remove('visible');
+      document.getElementById('endScreen').classList.remove('visible');
+    }
+  }
+
+  // Update CSS accent variables
+  const t = THEMES[mode];
+  document.documentElement.style.setProperty('--accent-a', t.primary);
+  document.documentElement.style.setProperty('--accent-b', t.secondary);
+  document.documentElement.style.setProperty('--glass-border', t.primary + '40');
+}
+
+
+/* ============================================================
+   SOUND REACTIVITY
+   ============================================================ */
+async function toggleSound() {
+  if (!STATE.soundEnabled) {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      STATE.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      const src         = STATE.audioContext.createMediaStreamSource(stream);
+      STATE.analyser    = STATE.audioContext.createAnalyser();
+      STATE.analyser.fftSize = 256;
+      src.connect(STATE.analyser);
+      STATE.soundEnabled = true;
+
+      const btn = document.getElementById('soundBtn');
+      btn.textContent = '🎙 Sound On';
+      btn.classList.add('on');
+      document.getElementById('volBar').classList.add('visible');
+    } catch (e) {
+      console.warn('Mic access denied:', e);
+    }
+  } else {
+    STATE.audioContext?.close();
+    STATE.audioContext  = null;
+    STATE.analyser      = null;
+    STATE.soundEnabled  = false;
+    STATE.volumeLevel   = 0;
+    STATE.volumeSmoothed = 0;
+    const btn = document.getElementById('soundBtn');
+    btn.textContent = '🎙 Sound Off';
+    btn.classList.remove('on');
+    document.getElementById('volBar').classList.remove('visible');
+  }
+}
+
+function updateAudio() {
+  if (!STATE.soundEnabled || !STATE.analyser) return;
+
+  const data = new Uint8Array(STATE.analyser.frequencyBinCount);
+  STATE.analyser.getByteFrequencyData(data);
+
+  // RMS volume
+  let sum = 0;
+  for (const v of data) sum += v * v;
+  const rms = Math.sqrt(sum / data.length) / 255;
+
+  STATE.volumeLevel    = rms;
+  // Smooth: fast attack, slow decay
+  const attack = 0.6, decay = 0.92;
+  if (rms > STATE.volumeSmoothed) {
+    STATE.volumeSmoothed = STATE.volumeSmoothed * (1 - attack) + rms * attack;
+  } else {
+    STATE.volumeSmoothed *= decay;
+  }
+
+  // Update volume bar UI
+  const segs = 8;
+  for (let i = 0; i < segs; i++) {
+    const el = document.getElementById(`vs${i}`);
+    if (!el) continue;
+    const active = i / segs < STATE.volumeSmoothed * 2.5;
+    const h      = 8 + i * 4;
+    el.style.height     = h + 'px';
+    el.style.background = active
+      ? `hsl(${140 + i * 15}, 100%, 55%)`
+      : 'rgba(255,255,255,0.08)';
+  }
+}
+
+
+/* ============================================================
+   MAIN RENDER LOOP
+   ============================================================ */
+function render(now) {
+  requestAnimationFrame(render);
+
+  // FPS counter
+  STATE.frameCount++;
+  if (now - STATE.fpsTimer >= 1000) {
+    STATE.fps      = STATE.frameCount;
+    STATE.frameCount = 0;
+    STATE.fpsTimer = now;
+    document.getElementById('hudFps').textContent = STATE.fps;
+  }
+
+  const theme = THEMES[STATE.mode];
+  const speed = theme.speed;
+
+  // Clear with trail effect
+  ctx.fillStyle = theme.bg;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  if (STATE.paused) {
+    // Draw "PAUSED" text
+    ctx.save();
+    ctx.font         = `900 48px 'Orbitron', monospace`;
+    ctx.textAlign    = 'center';
+    ctx.fillStyle    = theme.primary;
+    ctx.shadowColor  = theme.primary;
+    ctx.shadowBlur   = 30;
+    ctx.fillText('PAUSED', canvas.width / 2, canvas.height / 2);
+    ctx.restore();
+    return;
+  }
+
+  // Audio update
+  updateAudio();
+
+  // Smooth landmark positions
+  smoothLandmarks(STATE.landmarks);
+
+  const hands = STATE.smoothed;
+
+  // Update gesture detection
+  updateGesture(STATE.landmarks);
+
+  // ── Draw hands ─────────────────────────────────────────
+  hands.forEach((lms, hi) => drawHand(lms, hi, theme));
+
+  // ── Inter-hand strings ─────────────────────────────────
+  if (hands.length === 2) {
+    drawInterHandStrings(hands[0], hands[1], theme);
+    if (STATE.mode === 'game') {
+      updateScore(hands);
+      drawGameFeedback(hands);
+    }
+  }
+
+  // ── Particles ──────────────────────────────────────────
+  updateParticles(speed);
+  drawParticles();
+
+  // ── HUD update ─────────────────────────────────────────
+  document.getElementById('hudHands').textContent = hands.length;
+}
+
+
+/* ============================================================
+   MEDIAPIPE HANDS SETUP
+   ============================================================ */
+const hands = new Hands({
+  locateFile: (file) =>
+    `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+});
+
+hands.setOptions({
+  maxNumHands:          2,
+  modelComplexity:      1,
+  minDetectionConfidence:  0.7,
+  minTrackingConfidence:   0.6,
+});
+
+hands.onResults((results) => {
+  STATE.landmarks    = results.multiHandLandmarks || [];
+  STATE.handsVisible = STATE.landmarks.length;
+});
+
+// Camera setup
+const camera = new Camera(video, {
+  onFrame: async () => { await hands.send({ image: video }); },
+  width:  1280,
+  height: 720,
+});
+camera.start();
+
+// Kick off render loop
+requestAnimationFrame(render);
+
+// Initialize mode display
+setMode('art');
+
+/* ============================================================
+   KEYBOARD SHORTCUTS (bonus accessibility)
+   ============================================================ */
+document.addEventListener('keydown', (e) => {
+  switch (e.key.toLowerCase()) {
+    case '1': setMode('art');   break;
+    case '2': setMode('game');  break;
+    case '3': setMode('relax'); break;
+    case ' ': STATE.paused = !STATE.paused; break;
+    case 's': toggleSound(); break;
+  }
+});
+
+</script>
+</body>
+</html>
